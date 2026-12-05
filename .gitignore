@@ -13,5 +13,6 @@ __pycache__/
 
 # Editor / assistant
 .vscode/
-.claude/plans/
+.claude/
+.impeccable/
 CLAUDE.md
