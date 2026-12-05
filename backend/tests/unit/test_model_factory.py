@@ -45,6 +45,14 @@ def test_models_of_an_unregistered_provider_are_skipped() -> None:
 
     assert [s.id for s in factory.specs] == ["qwen3.8-27b"]
     assert factory.default.id == "qwen3.8-27b"
+    assert [s.id for s in factory.skipped] == ["gemini-3.5-flash-lite", "gemini-3.6-flash"]
+
+
+def test_no_registered_provider_leaves_no_models() -> None:
+    factory = ModelFactory.from_yaml(CATALOG_PATH, {})
+
+    assert factory.specs == []
+    assert len(factory.skipped) == 3
 
 
 def test_rejects_unknown_model_id() -> None:
@@ -52,9 +60,7 @@ def test_rejects_unknown_model_id() -> None:
         ModelFactory.from_yaml(CATALOG_PATH, BOTH).model("nope")
 
 
-def test_rejects_empty_or_duplicate_catalog() -> None:
-    with pytest.raises(ValueError, match="registered provider"):
-        ModelFactory([_spec(provider="gemini")], GROQ_ONLY)
+def test_rejects_duplicate_catalog() -> None:
     with pytest.raises(ValueError, match="Duplicate"):
         ModelFactory([_spec(), _spec()], GROQ_ONLY)
 

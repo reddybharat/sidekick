@@ -36,6 +36,11 @@ class UnknownModelError(AppError):
     code = "unknown_model"
 
 
+class NoChatModelError(AppError):
+    status_code = 503
+    code = "no_chat_model"
+
+
 class InvalidDocumentError(AppError):
     status_code = 422
     code = "invalid_document"

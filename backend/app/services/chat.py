@@ -20,7 +20,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from app.agent.agent_builder import Agent
 from app.agent.state import ERROR_CODE_KEY, AgentContext, split_turns
 from app.agent.tools import READ_SKILL_FILE
-from app.core.errors import ConflictError, UnknownModelError
+from app.core.errors import ConflictError, NoChatModelError, UnknownModelError
 from app.domain.models import (
     ChatEvent,
     DoneEvent,
@@ -50,6 +50,9 @@ SESSION_BUSY_MESSAGE = (
     "This chat is answering in another tab. Wait for it to finish, then send again."
 )
 SESSION_ANSWERING_MESSAGE = "This chat is still answering. Try again when it finishes."
+NO_CHAT_MODEL_MESSAGE = (
+    "No chat model is configured. Set GOOGLE_API_KEY or GROQ_API_KEY, then restart the backend."
+)
 # Run metadata the Langfuse callback handler turns into the trace's session and user; inert
 # when tracing is off.
 TRACE_SESSION_KEY = "langfuse_session_id"
@@ -72,7 +75,7 @@ class ChatService:
         self._agents = agents
         self._checkpointer = checkpointer
         self._callbacks = callbacks
-        self._default_model_id = next(iter(agents))
+        self._default_model_id = next(iter(agents), None)
         self._sessions = sessions
         # One turn at a time per session: concurrent turns would interleave on one checkpoint
         # thread. An entry lives only while a stream holds its lock.
@@ -82,6 +85,8 @@ class ChatService:
 
     def resolve_model_id(self, model_id: str | None) -> str:
         """The requested model, or the default (the catalog's first); unknown ids are rejected."""
+        if self._default_model_id is None:
+            raise NoChatModelError(NO_CHAT_MODEL_MESSAGE)
         if model_id is None:
             return self._default_model_id
         if model_id not in self._agents:
@@ -89,13 +94,13 @@ class ChatService:
         return model_id
 
     async def history(self, session: Session) -> list[HistoryTurn]:
-        """The session's turns as the chat shows them, from the checkpoint."""
-        state = await self._agents[self._default_model_id].aget_state(_thread_config(session))
-        return [
-            entry
-            for turn in split_turns(state.values.get("messages", []))
-            for entry in _history_entries(turn)
-        ]
+        """The session's turns as the chat shows them, read from the checkpoint directly so
+        history loads even when no chat model is configured."""
+        saved = await self._checkpointer.aget_tuple(_thread_config(session))
+        messages: list[AnyMessage] = (
+            saved.checkpoint["channel_values"].get("messages", []) if saved else []
+        )
+        return [entry for turn in split_turns(messages) for entry in _history_entries(turn)]
 
     async def delete_history(self, session: Session) -> None:
         """Refused while a turn is streaming, which would keep writing to the deleted thread."""

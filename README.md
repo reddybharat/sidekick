@@ -48,12 +48,12 @@ ollama pull qwen3-embedding:0.6b
 ```
 
 ### 6. Chat model key
-Get at least one key (you will paste it into `backend/.env` in step 8):
+Get at least one key (you will paste it into `backend/.env` in step 8). Without one, Sidekick still starts, but chat is off:
 - Gemini (free): https://aistudio.google.com/apikey → `GOOGLE_API_KEY`
 - Groq: https://console.groq.com/keys → `GROQ_API_KEY`
 
 ### 7. custom-mcp-server
-Web search and weather come from [custom-mcp-server](https://github.com/reddybharat/custom-mcp-server); Sidekick does not start without it. Set it up by following its README, then run it on port 8001:
+Web search and weather come from [custom-mcp-server](https://github.com/reddybharat/custom-mcp-server); without it Sidekick runs with those two skills off (the Status screen shows what is missing). Set it up by following its README, then run it on port 8001:
 ```powershell
 uvicorn main:app --port 8001
 ```

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Self
 
 import httpx
+import structlog
 from langchain_core.callbacks import BaseCallbackHandler
 from langfuse import Langfuse
 from langfuse.langchain import CallbackHandler
@@ -15,7 +16,7 @@ from psycopg_pool import AsyncConnectionPool
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.agent.agent_builder import build_agent
-from app.agent.skill_loader import load_skills
+from app.agent.skill_loader import SkillCatalog, load_skills
 from app.agent.tools import make_retrieve_from_documents
 from app.core.config import Settings
 from app.domain.ports import ChatModelProvider, Embedder
@@ -24,7 +25,7 @@ from app.infra.db.unit_of_work import SqlUnitOfWork
 from app.infra.embeddings.ollama import OllamaEmbedder
 from app.infra.llm import gemini, groq
 from app.infra.llm.model_factory import ModelFactory
-from app.infra.mcp.client import load_mcp_tools
+from app.infra.mcp.client import McpServerStatus, load_mcp_tools
 from app.infra.rag.chunkers import split_words
 from app.infra.rag.pdf_loader import load_pdf_pages
 from app.services.chat import ChatService
@@ -34,6 +35,8 @@ from app.services.sessions import SessionService
 # The saver needs autocommit, no prepared statements (pooler-safe) and dict rows.
 CHECKPOINT_CONNECTION_KWARGS = {"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row}
 PROMPTS_DIR = Path(__file__).parent / "agent" / "prompts"
+
+log = structlog.get_logger()
 
 
 def _prompt(name: str) -> str:
@@ -54,11 +57,13 @@ class Container:
     documents: DocumentService
     chat: ChatService
     langfuse: Langfuse | None
+    mcp_servers: list[McpServerStatus]
+    # Every skill → the tools it lacks; empty when the skill is enabled.
+    skills: dict[str, list[str]]
 
     @classmethod
     async def build(cls, settings: Settings) -> Self:
-        # First, so an unavailable MCP server fails startup before any pool is opened.
-        mcp_tools = await load_mcp_tools(
+        mcp_tools, mcp_servers = await load_mcp_tools(
             settings.mcp_servers, settings.mcp_api_key, settings.mcp_timeout_s
         )
         engine = build_engine(settings.database_url)
@@ -98,11 +103,16 @@ class Container:
         system_prompt = _prompt("system")
         catalog = load_skills()
         tools = [make_retrieve_from_documents(documents.search), *mcp_tools]
+        missing = catalog.missing_tools({t.name for t in tools})
+        for skill, missing_tools in missing.items():
+            log.warning("skill_disabled", skill=skill, missing_tools=missing_tools)
+        # A skill whose tools are missing is left out of the index, so the agent never sees it.
+        enabled = SkillCatalog(skills={n: s for n, s in catalog.skills.items() if n not in missing})
         agents = {
             spec.id: build_agent(
                 model_factory.model(spec.id),
                 system_prompt,
-                catalog,
+                enabled,
                 tools,
                 checkpointer,
                 settings.history_max_turns,
@@ -132,6 +142,8 @@ class Container:
             documents=documents,
             chat=ChatService(uow, agents, sessions, checkpointer, callbacks),
             langfuse=langfuse,
+            mcp_servers=mcp_servers,
+            skills={name: missing.get(name, []) for name in catalog.skills},
         )
 
     async def aclose(self) -> None:

@@ -13,8 +13,9 @@ How to use this template
   skills (e.g. prefer documents over the web) goes in system.md. About 300 characters at most.
   YAML: avoid a colon followed by a space inside it, or the file fails to load.
 - allowed-tools: space-separated tool names. Reading this file unlocks them for the rest of the turn.
-  Each must exist in the tool list passed to build_agent (container.py): a local tool or one loaded
-  from an MCP_SERVERS server. Otherwise startup fails.
+  Each should be a local tool or one loaded from an MCP_SERVERS server. A skill naming a tool that is
+  not loaded (a down server, or a typo) is disabled at startup: logged as skill_disabled, left out of
+  the index and shown as Off on the Status screen.
 - The whole file, frontmatter included, is returned by read_skill_file and resent on every model call
   in the turn. State each rule once; add an example only when it shows something the rules don't.
 - Rules that apply to every turn, whichever skill is read, belong in agent/prompts/system.md, not here.

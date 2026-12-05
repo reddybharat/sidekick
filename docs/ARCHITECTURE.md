@@ -4,7 +4,7 @@ The design and why it is this way. What is implemented right now, file by file, 
 
 ## TL;DR
 
-- **What:** chat with your PDFs. One agent on a Gemini free-tier or Groq model (chosen per message) answers from a per-owner document library in Postgres + pgvector and cites pages. Web search and weather come from MCP servers (custom-mcp-server), required at startup.
+- **What:** chat with your PDFs. One agent on a Gemini free-tier or Groq model (chosen per message) answers from a per-owner document library in Postgres + pgvector and cites pages. Web search and weather come from MCP servers (custom-mcp-server); without them the app runs with those skills disabled.
 - **Progressive disclosure:** the model starts with a small base system prompt and a one-line index of skills. It reads a skill (`read_skill_file`) before it can use the skill's tools.
 - **Layers:** `api → services → domain ← infra`, with `agent` depending only on domain ports. `container.py` is the only module that wires concrete classes.
 - **Compact history:** a session's conversation is checkpointed in Postgres. The model sees only the last few earlier questions and answers plus the current turn, never old tool calls or passages.
@@ -123,7 +123,7 @@ sequenceDiagram
 | L0 base prompt | `agent/prompts/system.md` | Always, as the start of the system prompt |
 | Skill index | frontmatter of every `agent/skills/<name>/SKILL.md` | Always, in place of `{skills}` in the base prompt: one line per skill (name, path, description, tools). Descriptions say what a skill does; which source to prefer is a base-prompt rule |
 | L1 skill | `agent/skills/<name>/SKILL.md` | After `read_skill_file("<name>/SKILL.md")` returns it as a tool result. Reading it unlocks the tools in its `allowed-tools` |
-| Tools | local (`agent/tools.py`) and MCP (loaded once at startup; an unreachable server or a skill naming a missing tool fails startup) | Only when unlocked by a read skill |
+| Tools | local (`agent/tools.py`) and MCP (loaded once at startup; an unreachable server is skipped and a skill naming a missing tool is disabled, both logged and shown by `GET /status`) | Only when unlocked by a read skill |
 
 ```mermaid
 stateDiagram-v2

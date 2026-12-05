@@ -31,8 +31,10 @@ class ModelFactory:
             if spec.provider not in providers:
                 log.warning("model_skipped", model_id=spec.id, provider=spec.provider)
         self._specs = [spec for spec in specs if spec.provider in providers]
+        self._skipped = [spec for spec in specs if spec.provider not in providers]
         if not self._specs:
-            raise ValueError("No catalog model has a registered provider")
+            # The app still runs (library, history); chat refuses with `NoChatModelError`.
+            log.warning("no_chat_models", skipped=len(self._skipped))
         self._models = {spec.id: providers[spec.provider].create(spec) for spec in self._specs}
 
     @classmethod
@@ -43,6 +45,11 @@ class ModelFactory:
     @property
     def specs(self) -> list[ModelSpec]:
         return list(self._specs)
+
+    @property
+    def skipped(self) -> list[ModelSpec]:
+        """Catalog models whose provider has no API key."""
+        return list(self._skipped)
 
     @property
     def default(self) -> ModelSpec:

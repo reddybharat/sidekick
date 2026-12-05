@@ -1,16 +1,13 @@
 from collections.abc import Callable
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import REQUEST_ID_HEADER, create_app
 
-# The app does not start without its MCP servers.
-pytestmark = pytest.mark.usefixtures("mcp_servers")
-
 UNREACHABLE_DATABASE_URL = "postgresql+asyncpg://nobody:nobody@127.0.0.1:1/nothing"
 UNREACHABLE_OLLAMA_URL = "http://127.0.0.1:1"
+UNREACHABLE_MCP_URL = "http://127.0.0.1:1/tools/mcp"
 FAST_TIMEOUT_S = 0.5
 type RunSql = Callable[[str], list[tuple[object, ...]]]
 
@@ -54,6 +51,40 @@ def test_ready_is_200_with_real_dependencies(
 
     assert response.status_code == 200
     assert response.json()["checks"] == {"database": True, "ollama": True, "embeddings": True}
+
+
+def test_status_reports_a_down_mcp_server_its_disabled_skills_and_skipped_models(
+    migrated_database_url: str,
+) -> None:
+    settings = Settings(
+        database_url=migrated_database_url,
+        ollama_base_url=UNREACHABLE_OLLAMA_URL,
+        mcp_servers={"tools": UNREACHABLE_MCP_URL},
+        mcp_timeout_s=FAST_TIMEOUT_S,
+        readiness_timeout_s=FAST_TIMEOUT_S,
+        log_json=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        response = client.get("/status")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["services"] == {"database": True, "ollama": False, "embeddings": True}
+    assert body["tracing"] is False
+    # The autouse fixture gives Groq a fake key and Gemini none.
+    assert [(m["id"], m["available"]) for m in body["models"]] == [
+        ("qwen3.8-27b", True),
+        ("gemini-3.5-flash-lite", False),
+        ("gemini-3.6-flash", False),
+    ]
+    [server] = body["mcp_servers"]
+    assert (server["name"], server["tools"]) == ("tools", [])
+    assert server["error"]
+    assert {s["name"]: s["missing_tools"] for s in body["skills"]} == {
+        "checking-the-weather": ["get_weather"],
+        "retrieving-from-documents": [],
+        "searching-the-web": ["web_search"],
+    }
 
 
 def test_ready_fails_when_documents_use_another_embedding_model(

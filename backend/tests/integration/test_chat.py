@@ -14,9 +14,6 @@ from app.domain.models import ChatEvent, ErrorEvent
 from app.main import create_app
 from app.services.chat import CHAT_FAILED_CODE, SESSION_BUSY_CODE, SESSION_BUSY_MESSAGE
 
-# The app does not start without its MCP servers.
-pytestmark = pytest.mark.usefixtures("mcp_servers")
-
 REJECTED_GROQ_KEY = "not-a-real-key"
 
 

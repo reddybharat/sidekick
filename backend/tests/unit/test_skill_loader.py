@@ -41,6 +41,16 @@ def test_shipped_system_prompt_has_the_placeholder() -> None:
     assert f"- {RETRIEVING} (`{RETRIEVING}/SKILL.md`):" in prompt
 
 
+def test_skills_missing_a_tool_are_reported_with_the_tools_they_lack() -> None:
+    catalog = load_skills()
+
+    assert catalog.missing_tools({"retrieve_from_documents"}) == {
+        "checking-the-weather": ["get_weather"],
+        "searching-the-web": ["web_search"],
+    }
+    assert catalog.missing_tools({t for tools in SHIPPED_TOOLS.values() for t in tools}) == {}
+
+
 def test_valid_minimal_skill_loads(tmp_path: Path) -> None:
     catalog = load_skills(_write(tmp_path))
 

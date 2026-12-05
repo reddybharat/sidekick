@@ -39,6 +39,11 @@ class SkillCatalog:
         )
         return base.replace(SKILLS_PLACEHOLDER, index)
 
+    def missing_tools(self, available: set[str]) -> dict[str, list[str]]:
+        """Skill name → its allowed tools that are not in `available`, for skills missing any."""
+        missing = {s.name: sorted(set(s.allowed_tools) - available) for s in self.skills.values()}
+        return {name: tools for name, tools in missing.items() if tools}
+
 
 def _load_skill(path: Path, root: Path) -> Skill:
     text = path.read_text(encoding="utf-8")

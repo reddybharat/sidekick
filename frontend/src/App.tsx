@@ -1,5 +1,5 @@
 import { cn } from 'cn'
-import { Library as LibraryIcon, MessageSquare, PanelLeft, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Activity, Library as LibraryIcon, MessageSquare, PanelLeft, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MotionConfig } from 'motion/react'
 import { toast } from 'sonner'
@@ -8,10 +8,11 @@ import { ConfirmDelete } from '@/components/ConfirmDelete'
 import { Landing, type Start } from '@/components/Landing'
 import { Library } from '@/components/Library'
 import { Sources } from '@/components/Sources'
+import { needsAttention, Status } from '@/components/Status'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { Toaster } from '@/components/ui/sonner'
-import { api, type LibraryDocument, type ModelInfo, type Session } from '@/lib/api'
+import { api, type LibraryDocument, type ModelInfo, type Session, type Status as StatusData } from '@/lib/api'
 
 const POLL_MS = 2000
 // Backend domain/models.py: MAX_TITLE_CHARS.
@@ -23,7 +24,7 @@ const REVEAL_MS = 850
 const REVEAL_EASE = 'cubic-bezier(.16,1,.3,1)'
 const DELETE_SESSION_DESCRIPTION = 'Its questions and answers are deleted. Your documents stay in the library.'
 
-type View = 'chat' | 'library'
+type View = 'chat' | 'library' | 'status'
 type LandingState = 'shown' | 'leaving' | 'gone'
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : 'Request failed')
@@ -49,6 +50,8 @@ export default function App() {
   const [turns, setTurns] = useState<Record<string, Turn[]>>({})
   const [models, setModels] = useState<ModelInfo[]>([])
   const [modelId, setModelId] = useState('')
+  const [status, setStatus] = useState<StatusData | null>(null)
+  const [checking, setChecking] = useState(true)
   const [railOpen, setRailOpen] = useState(false)
   // The session whose title is being edited, and where: its rail row or the header.
   const [renaming, setRenaming] = useState<{ id: string; place: 'rail' | 'header' } | null>(null)
@@ -67,10 +70,25 @@ export default function App() {
     () => api.listDocuments().then(setDocuments).catch((e: unknown) => toast.error(errorText(e))),
     [],
   )
+  // Callers set `checking` first; the first check starts with it already true.
+  const refreshStatus = useCallback(
+    () =>
+      api
+        .getStatus()
+        .then(setStatus)
+        .catch((e: unknown) => toast.error(errorText(e)))
+        .finally(() => setChecking(false)),
+    [],
+  )
+  function recheckStatus() {
+    setChecking(true)
+    void refreshStatus()
+  }
 
   useEffect(() => {
     void refreshSessions()
     void refreshDocuments()
+    void refreshStatus()
     api
       .listModels()
       .then((list) => {
@@ -78,7 +96,7 @@ export default function App() {
         setModelId(list[0]?.id ?? '')
       })
       .catch((e: unknown) => toast.error(errorText(e)))
-  }, [refreshSessions, refreshDocuments])
+  }, [refreshSessions, refreshDocuments, refreshStatus])
 
   useEffect(() => () => clearTimeout(revealTimer.current), [])
 
@@ -147,6 +165,12 @@ export default function App() {
     }
   }
 
+  function openStatus() {
+    setView('status')
+    setRailOpen(false)
+    recheckStatus()
+  }
+
   const session = sessions.find((s) => s.id === active)
   const activeTurns = active ? (turns[active] ?? []) : []
   const questions = activeTurns.filter((t) => t.role === 'user').length
@@ -159,10 +183,12 @@ export default function App() {
       sessions={sessions}
       active={active}
       documents={documents}
+      status={status}
       onLibrary={() => {
         setView('library')
         setRailOpen(false)
       }}
+      onStatus={openStatus}
       onOpen={(id) => {
         setActive(id)
         setView('chat')
@@ -215,6 +241,8 @@ export default function App() {
               <h1 className="flex min-w-0 text-lg font-bold tracking-tight">
                 {view === 'library' ? (
                   'Library'
+                ) : view === 'status' ? (
+                  'Status'
                 ) : session ? (
                   <button
                     type="button"
@@ -232,8 +260,24 @@ export default function App() {
             <span className="shrink-0 text-[13px] text-muted-foreground tabular-nums">
               {view === 'library'
                 ? `${plural(documents.length, 'document')} · ${plural(pages, 'page')}`
-                : session && plural(questions, 'question')}
+                : view === 'status'
+                  ? checking
+                    ? 'Checking…'
+                    : 'Checked just now'
+                  : session && plural(questions, 'question')}
             </span>
+            {view === 'status' && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="ml-auto bg-transparent hover:bg-card active:scale-[.97]"
+                disabled={checking}
+                onClick={recheckStatus}
+              >
+                <RefreshCw className={cn(checking && 'motion-safe:animate-spin')} aria-hidden="true" />
+                Refresh
+              </Button>
+            )}
             {view === 'chat' && session && (
               <Button
                 variant="ghost"
@@ -249,6 +293,8 @@ export default function App() {
           <div className="min-h-0 flex-1 overflow-auto">
             {view === 'library' ? (
               <Library documents={documents} onChanged={() => void refreshDocuments()} />
+            ) : view === 'status' ? (
+              <Status status={status} />
             ) : showChat ? (
               <Chat
                 key={active}
@@ -260,6 +306,7 @@ export default function App() {
                 modelId={modelId}
                 onModelChange={setModelId}
                 onTurnEnded={() => void refreshSessions()}
+                onOpenStatus={openStatus}
                 draft={draft?.sessionId === active ? draft.text : undefined}
               />
             ) : (
@@ -303,7 +350,9 @@ function Rail({
   sessions,
   active,
   documents,
+  status,
   onLibrary,
+  onStatus,
   onOpen,
   onNew,
   renamingId,
@@ -315,7 +364,9 @@ function Rail({
   sessions: Session[]
   active: string | null
   documents: LibraryDocument[]
+  status: StatusData | null
   onLibrary: () => void
+  onStatus: () => void
   onOpen: (id: string) => void
   onNew: () => void
   renamingId: string | null
@@ -340,7 +391,7 @@ function Rail({
       <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 py-0.5">
         {sessions.length === 0 && <p className="px-2 py-1.5 text-[13px] text-muted-foreground">No sessions yet.</p>}
         {sessions.map((s) => {
-          const on = !library && active === s.id
+          const on = view === 'chat' && active === s.id
           if (renamingId === s.id)
             return (
               <div key={s.id} className="py-0.5">
@@ -422,6 +473,34 @@ function Rail({
                   )
                 )
               })}
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={onStatus}
+        aria-current={view === 'status' ? 'page' : undefined}
+        className={cn(
+          'mt-0.5 flex flex-col gap-1 rounded-lg px-2 py-2 text-left outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50',
+          view === 'status' ? 'bg-background shadow-[0_0_0_1px_var(--border)]' : 'hover:bg-background',
+        )}
+      >
+        <span className="flex items-center gap-2 text-sm font-bold">
+          <Activity className="size-4" aria-hidden="true" /> Status
+        </span>
+        <span className="pl-6 text-[11px] text-muted-foreground">
+          {status === null ? (
+            'Checking…'
+          ) : (
+            <span className={needsAttention(status) ? 'text-warning' : undefined}>
+              <span
+                className={cn(
+                  'mr-1.5 inline-block size-1.75 rounded-full align-[1px]',
+                  needsAttention(status) ? 'bg-warning' : 'bg-success',
+                )}
+              />
+              {needsAttention(status) ? 'Needs attention' : 'Everything working'}
+            </span>
+          )}
         </span>
       </button>
     </nav>

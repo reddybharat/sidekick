@@ -127,7 +127,7 @@ def mcp_servers() -> dict[str, str]:
     """The configured MCP servers; skips unless every one answers HTTP (any status)."""
     servers = _TestSettings().mcp_servers
     if not servers:
-        pytest.skip("MCP_SERVERS not set: the app needs custom-mcp-server to start")
+        pytest.skip("MCP_SERVERS not set: needs custom-mcp-server")
     for name, url in servers.items():
         try:
             httpx.get(url, timeout=MCP_PROBE_TIMEOUT_S)

@@ -20,19 +20,19 @@ Paths are relative to `backend/` unless they start with `frontend/`.
 | `DATABASE_URL` | required | app DB (`postgresql+asyncpg://…`) |
 | `TEST_DATABASE_URL` | unset → DB tests skip | disposable test DB, read by `tests/conftest.py` |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | embeddings |
-| `GOOGLE_API_KEY` | empty | enables the Gemini models in the catalog; without it they are skipped |
+| `GOOGLE_API_KEY` | empty | enables the Gemini models in the catalog; without it they are skipped (with neither key the app still starts and chat answers 503 `no_chat_model`) |
 | `GROQ_API_KEY` | empty | enables the Groq models in the catalog; without it they are skipped |
 | `LOG_LEVEL` / `LOG_JSON` | `INFO` / `true` | logging (`.env.example` sets `LOG_JSON=false`) |
 | `DEFAULT_OWNER_ID` | `local` | owner of every session and document until auth exists |
 | `HISTORY_MAX_TURNS` | `5` | earlier question/answer pairs the model sees (`ConversationView`) |
-| `READINESS_TIMEOUT_S` | `2.0` | per-check timeout in `/ready` |
+| `READINESS_TIMEOUT_S` | `2.0` | per-check timeout in `/ready` and `/status` |
 | `MODELS_CONFIG_PATH` | `config/models.yaml` | chat model catalog |
 | `LLM_TIMEOUT_S` | `120.0` | HTTP timeout for chat (Gemini and Groq) and embedding calls |
 | `EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | embedder; stored on each document |
 | `EMBEDDING_DIM` | `1024` | vector size; **must equal** the `vector(1024)` column from migration `0003` |
 | `MAX_UPLOAD_BYTES` | `20971520` (20 MiB) | upload size limit |
 | `CORS_ORIGINS` | `["http://localhost:5173"]` | browser origins allowed to call the API (JSON list) |
-| `MCP_SERVERS` | `{}` (startup then fails: the web and weather skills name tools no server provides) | MCP servers as a JSON map of name → streamable-HTTP URL; `.env.example` sets `search` and `weather` on custom-mcp-server (port 8001) |
+| `MCP_SERVERS` | `{}` (the web and weather skills are then disabled: no server provides their tools) | MCP servers as a JSON map of name → streamable-HTTP URL; `.env.example` sets `search` and `weather` on custom-mcp-server (port 8001) |
 | `MCP_API_KEY` | unset | sent as `X-API-Key` to every MCP server; must equal custom-mcp-server's `MCP_API_KEY` |
 | `MCP_TIMEOUT_S` | `30.0` | MCP tool discovery at startup and each MCP tool call |
 | `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` | unset → no tracing | both set → every chat turn is traced to Langfuse (§3.2) |
@@ -55,13 +55,13 @@ CREATE EXTENSION vector;
 | Command (in `backend/`) | Needs | Covers |
 |---|---|---|
 | `uv run pytest tests/unit -q` | nothing | skill loader, agent builder checks, progressive disclosure, conversation view, chunker, model factory |
-| `uv run pytest -rs` | Postgres (`TEST_DATABASE_URL`) + Ollama + custom-mcp-server (`MCP_SERVERS`); skips with a reason otherwise | everything: health/ready, models, sessions, documents + chat, logging, migrations, MCP tools |
+| `uv run pytest -rs` | Postgres (`TEST_DATABASE_URL`) + Ollama + custom-mcp-server (`MCP_SERVERS`); skips with a reason otherwise | everything: health/ready/status, models, sessions (incl. no chat model), documents + chat, logging, migrations, MCP tools |
 | `uv run pytest -rs tests/unit tests/integration/test_mcp.py` | custom-mcp-server for the live MCP test | unit tests plus MCP tool loading |
 | `uv run pytest -m eval -s` | everything `pytest -rs` needs + `GOOGLE_API_KEY`; Langfuse keys optional | answer-quality evals (§11.1); deselected by every other run (`addopts = -m 'not eval'`) because they spend model quota |
 
 Tests run with tracing off: the autouse fixture in `tests/conftest.py` blanks the Langfuse keys, and the `langfuse_tracing` fixture restores them for the tests that ask for it.
 
-Every integration test that starts the app (`create_app` in a `TestClient`) uses the `mcp_servers` fixture (`tests/conftest.py`), because the app does not start without its MCP servers. It skips when `MCP_SERVERS` is unset or a server does not answer HTTP.
+The app starts without its MCP servers, so only the live MCP test (`test_mcp.py`) and the evals use the `mcp_servers` fixture (`tests/conftest.py`). It skips when `MCP_SERVERS` is unset or a server does not answer HTTP.
 
 ### 1.3 Check by hand
 
@@ -94,7 +94,7 @@ SELECT model_id, input_tokens, output_tokens, latency_ms FROM turn_usage ORDER B
 | Undo last migration | `backend/` | `uv run alembic downgrade -1` |
 | Lint / build UI | `frontend/` | `npm run lint` · `npm run build` |
 | Add a shadcn component | `frontend/` | `npx shadcn@latest add <name>` |
-| Health / readiness | | http://localhost:8000/health, http://localhost:8000/ready |
+| Health / readiness / status | | http://localhost:8000/health, http://localhost:8000/ready, http://localhost:8000/status |
 
 ---
 
@@ -107,7 +107,7 @@ SELECT model_id, input_tokens, output_tokens, latency_ms FROM turn_usage ORDER B
 3. The lifespan runs `container.py: Container.build` once. It is the only place concrete classes are created:
 
 ```text
-load_mcp_tools(MCP_SERVERS, MCP_API_KEY, MCP_TIMEOUT_S)   # first: a down server fails startup before any pool opens
+load_mcp_tools(MCP_SERVERS, MCP_API_KEY, MCP_TIMEOUT_S)   # tools + McpServerStatus per server; a down server is skipped
 engine (SQLAlchemy async, asyncpg, pool_pre_ping)
  └─ uow = SqlUnitOfWork factory              one DB transaction per `async with uow()`
 psycopg AsyncConnectionPool → AsyncPostgresSaver(pool).setup()   # history; creates its own tables
@@ -118,7 +118,7 @@ OllamaEmbedder(qwen3-embedding:0.6b, dim 1024)
 DocumentService(uow, owner, embedder, load_pdf_pages, split_words, MAX_UPLOAD_BYTES)
 build_agent(model_factory.model(id),   # one agent per catalog model
             prompts/system.md,                  base system prompt
-            load_skills(),                      agent/skills/
+            load_skills() minus skills whose tools are missing (SkillCatalog.missing_tools → skill_disabled)
             [make_retrieve_from_documents(documents.search), *mcp_tools],
             the saver, HISTORY_MAX_TURNS)
 Langfuse(keys, LANGFUSE_BASE_URL) + CallbackHandler   # only with both Langfuse keys
@@ -131,7 +131,13 @@ ChatService(uow, {model id: agent}, sessions, the saver, [the handler] or [])
 
 Windows: psycopg's async mode cannot run on the default Proactor event loop, so `main.py` switches to the selector policy (tests and scripts). `uvicorn --reload` already uses the selector loop; plain `uvicorn` without `--reload` ignores the policy and would hang on startup.
 
-Startup fails fast on an unreachable MCP server or one that lists no tools (`mcp_server_unavailable`), a malformed skill file, a `system.md` without `{skills}`, duplicate tool names, or an unknown tool in `allowed-tools`. Routes get services through `api/deps.py` (`request.app.state.container`).
+Startup fails fast on an unreachable database, a malformed skill file, a `system.md` without `{skills}` or duplicate tool names. It does **not** fail on missing optional parts, which are logged and shown by `GET /status` (§8.1):
+
+- an MCP server that is unreachable or lists no tools: `mcp_server_unavailable`, its tools are absent;
+- a skill whose `allowed-tools` names a tool that is not loaded (a down MCP server, or a typo): `skill_disabled`, the skill is left out of the agent's catalog, so it is neither in the skill index nor readable with `read_skill_file`. `Container.skills` keeps every skill with the tools it lacks;
+- no chat model (no Gemini or Groq key): `no_chat_models`; there are no agents, `POST /sessions/{id}/messages` answers 503 `no_chat_model`, and the library, sessions and history still work.
+
+Routes get services through `api/deps.py` (`request.app.state.container`).
 
 ---
 
@@ -152,7 +158,7 @@ Startup fails fast on an unreachable MCP server or one that lists no tools (`mcp
 
 ### 3.1 History
 
-- `GET /sessions/{id}/messages` → `ChatService.history`: reads the session's checkpoint (`aget_state`) and returns `[{id, role, text, tools: [{id, name, ok, args}], skills, error?}]`, oldest first. One user entry per `HumanMessage`; one assistant entry per turn with the concatenated answer text, every tool call (`ok` false when the call has no result), the skills read (from `read_skill_file` paths) and, for a failed turn, `error` instead of text. The session is resolved first (404 for another owner's). No passages are returned.
+- `GET /sessions/{id}/messages` → `ChatService.history`: reads the session's latest checkpoint from the saver (`aget_tuple`, its `messages` channel; no agent needed, so history loads with no chat model) and returns `[{id, role, text, tools: [{id, name, ok, args}], skills, error?}]`, oldest first. One user entry per `HumanMessage`; one assistant entry per turn with the concatenated answer text, every tool call (`ok` false when the call has no result), the skills read (from `read_skill_file` paths) and, for a failed turn, `error` instead of text. The session is resolved first (404 for another owner's). No passages are returned.
 - `DELETE /sessions/{id}`: owner check → `ChatService.delete_history` (`adelete_thread`; 409 `conflict` "This chat is still answering. Try again when it finishes." while the session's lock is held, because the stream would keep writing to the deleted thread) → delete the session row. History goes first so a failure leaves the session in place and the delete can be retried; nothing is orphaned.
 - The frontend loads these turns once per page load when a session is first opened (`App.tsx`); after that its tab state is current.
 
@@ -184,8 +190,8 @@ Order: `tool_start`/`tool_end` and `token` interleaved, then exactly one `done` 
 | `gemini-3.6-flash` | gemini | `gemini-3.6-flash` | none |
 | `qwen3.8-27b` | groq | `qwen/qwen3.8-27b` | none |
 
-- `ModelFactory.model(id)` returns the built model, `.specs` the available entries, `.default` the first. `Container.build` builds one agent per model. `ChatService.resolve_model_id` maps a request's `model_id` (or none) to an agent; `turn_usage.model_id` records the one used. `GET /models` returns the specs without options; the frontend keeps the choice in `App.tsx` and shows it in `Chat.tsx: ModelPicker` under the input (default = first entry).
-- `infra/llm/model_factory.py: ModelFactory` fails startup on duplicate ids or when no catalog model has a registered provider; models of an unregistered provider are skipped. It builds each model once.
+- `ModelFactory.model(id)` returns the built model, `.specs` the available entries, `.skipped` the entries without a key, `.default` the first. `Container.build` builds one agent per model. `ChatService.resolve_model_id` maps a request's `model_id` (or none) to an agent, and raises `NoChatModelError` (503 `no_chat_model`) when there is no agent at all; `turn_usage.model_id` records the one used. `GET /models` returns the specs without options; the frontend keeps the choice in `App.tsx` and shows it in `Chat.tsx: ModelPicker` under the input (default = first entry).
+- `infra/llm/model_factory.py: ModelFactory` fails startup on duplicate ids; models of an unregistered provider are skipped, and with none left it logs `no_chat_models` and the app runs without chat. It builds each model once.
 - `infra/llm/groq.py: GroqChatProvider` and `infra/llm/gemini.py: GeminiChatProvider` **reject unknown option keys** at startup.
 - Gemini free tier (measured 2026-10-31 with the project's key): `gemini-3.6-flash` and `gemini-3.5-flash` allow **20 requests per day per model**, and a document question takes 3 model calls (read skill, search, answer), so about 6 questions a day; `gemini-3.5-flash-lite` has more headroom, hence the default. `gemini-2.5-*` is closed to new keys; `gemini-3.7-flash`, `3.8-flash` and `flash-latest` answered in 80–117 s. A 429 surfaces as the generic `chat_failed` error event. Retrieved passages and the question go to Google for these models; embeddings and the library stay local.
 - Groq models are hosted: the question and retrieved passages go to Groq, like Gemini. With only `GROQ_API_KEY` set, the first Groq entry is the default. There is no local chat model; Ollama serves embeddings only.
@@ -255,7 +261,7 @@ create_agent(model,
 - **Context:** `agent/state.py: AgentContext(owner_id)`, passed per run, readable by middleware and tools.
 - **State:** `messages`, checkpointed per session (`thread_id` = session id). The checkpoint keeps every message; `ConversationView` decides what the model sees (7.6).
 - After 8 tool calls, further calls get an error result and the model has to answer.
-- `build_agent` raises `ValueError` on duplicate tool names (an MCP tool would otherwise shadow another) and on a skill naming a tool that is not in the list.
+- `build_agent` raises `ValueError` on duplicate tool names (an MCP tool would otherwise shadow another) and on a skill naming a tool that is not in the list. `Container.build` first drops such skills (`skill_disabled`, §2), so this check guards the function's contract.
 
 ### 7.1 System prompt
 
@@ -276,7 +282,7 @@ Skill bodies are never in the system prompt; they arrive as `read_skill_file` re
 
 ### 7.2 Skills (`agent/skill_loader.py: load_skills`)
 
-Reads `agent/skills/` once at startup and fails fast with the bad path: `<name>/SKILL.md` needs frontmatter `name` (= folder name), `description`, `allowed-tools` (non-empty, space-separated), and at least one skill must exist. The whole file text is kept, because the middleware matches on it. Frontmatter is YAML, so a colon followed by a space inside a description breaks the file.
+Reads `agent/skills/` once at startup and fails fast with the bad path: `<name>/SKILL.md` needs frontmatter `name` (= folder name), `description`, `allowed-tools` (non-empty, space-separated), and at least one skill must exist. The whole file text is kept, because the middleware matches on it. `SkillCatalog.missing_tools(available)` returns, per skill, the `allowed-tools` not loaded; `Container.build` disables those skills. Frontmatter is YAML, so a colon followed by a space inside a description breaks the file.
 
 | Skill | allowed-tools | Does |
 |---|---|---|
@@ -319,7 +325,7 @@ Context after: <first 300 chars of the next chunk on this page>…
 #### MCP tools (`infra/mcp/client.py: load_mcp_tools`)
 
 1. One `MultiServerMCPClient` with a streamable-HTTP connection per `MCP_SERVERS` entry, header `X-API-Key: MCP_API_KEY`, timeout `MCP_TIMEOUT_S`.
-2. `get_tools(server_name=...)` per server inside `asyncio.wait_for(MCP_TIMEOUT_S)`. A failure or an empty tool list logs `mcp_server_unavailable` and raises `RuntimeError`, so startup fails. Otherwise it logs `mcp_tools_loaded`.
+2. `get_tools(server_name=...)` per server inside `asyncio.wait_for(MCP_TIMEOUT_S)`. A failure or an empty tool list logs `mcp_server_unavailable` (WARNING) and skips that server; the skills that need its tools are disabled (§2). Otherwise it logs `mcp_tools_loaded`. It returns the tools and one `McpServerStatus(name, tools, error)` per server, kept on `Container.mcp_servers` for `/status`.
 3. The tool list is fixed at startup (a `shortcut:`): restart the backend after the MCP server changes.
 4. Errors during a call:
    - A tool error from the server (`isError`, for example an unknown city) comes back to the model as a `ToolMessage` with status error (the adapter's default), so `tool_end` has `ok: false`.
@@ -356,7 +362,13 @@ An earlier measurement (2026-10-31, 7 queries, 5-document library) showed `qwen3
 - **Owner scoping:** every repository method filters by `owner_id`; another owner's session or document behaves as missing (404). The two exceptions are system-level and return no document data: `has_other_embedding_model` (readiness) and `fail_pending` (startup recovery).
 - **Checkpoints:** `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, `checkpoint_migrations`, created by `AsyncPostgresSaver.setup()` at startup (not Alembic), keyed by `thread_id` = session id. The pool is separate from the SQLAlchemy engine because the saver uses psycopg (`Settings.checkpoint_database_url` = `DATABASE_URL` without `+asyncpg`).
 - **Migrations** (`migrations/versions/`): `0001` sessions + `vector` extension, `0002` turn_usage, `0003` documents + chunks, `0004` documents/chunks scoped to the owner, `0005` `document_files` (original PDFs; earlier documents get no row). `env.py` is async and reads `DATABASE_URL` unless `sqlalchemy.url` is set (tests set it).
-- **Errors:** `core/errors.py: AppError` subclasses become `{"error": {"code", "message"}}`: `AppError` 400 `bad_request`, `NotFoundError` 404, `ConflictError` 409, `PayloadTooLargeError` 413, `UnknownModelError` 422 `unknown_model`, `InvalidDocumentError` 422 `invalid_document`, anything else 500 `internal_error` (logged with traceback). FastAPI validation errors stay 422 with FastAPI's body.
+- **Errors:** `core/errors.py: AppError` subclasses become `{"error": {"code", "message"}}`: `AppError` 400 `bad_request`, `NotFoundError` 404, `ConflictError` 409, `PayloadTooLargeError` 413, `UnknownModelError` 422 `unknown_model`, `InvalidDocumentError` 422 `invalid_document`, `NoChatModelError` 503 `no_chat_model` (no Gemini or Groq key), anything else 500 `internal_error` (logged with traceback). FastAPI validation errors stay 422 with FastAPI's body.
+
+### 8.1 Health, readiness and status (`api/routes/health.py`)
+
+- `GET /health`: `{"status": "ok"}` while the process runs.
+- `GET /ready`: live probes (`health.py: _services`, each within `READINESS_TIMEOUT_S`): `database` (ping), `ollama` (`/api/version`), `embeddings` (no `ready` document used another embedding model). 200 `ready` when all pass, else 503 `not_ready`. Missing MCP servers or chat models do not make it fail.
+- `GET /status` (always 200, `api/schemas/status.py: StatusOut`): the same live `services`, plus what startup configured: `tracing` (Langfuse client built), `models` (available ones first, then the catalog entries without a key, `available: false`; models are not pinged, so no quota is spent), `mcp_servers` (`name`, loaded `tools`, `error`) and `skills` (`name`, `missing_tools`, empty when enabled). MCP and skill state is fixed at startup: restart the backend after starting an MCP server.
 
 ---
 
@@ -377,15 +389,17 @@ structlog, console or JSON per `LOG_JSON`; `request_id` on every line of a reque
 | `history_error_save_failed` | `ChatService._save_error_reply` | session_id (ERROR, with traceback; the turn just has no saved reply) |
 | `history_view` | `ConversationView.awrap_model_call` | prior_turns, messages_in, messages_out (DEBUG, every model call) |
 | `model_skipped` | `ModelFactory` (startup) | model_id, provider (no registered provider, e.g. a model whose API key is not set) |
+| `no_chat_models` | `ModelFactory` (startup) | skipped (WARNING; the app runs without chat) |
+| `skill_disabled` | `Container.build` (startup) | skill, missing_tools (WARNING; the skill is left out of the agent) |
 | `tool_start` / `tool_end` / `tool_limit_reached` | `ChatService` | tool, tool_call_id, ok, duration_ms |
 | `skills_loaded` | `load_skills` (startup) | skills |
 | `mcp_tools_loaded` | `load_mcp_tools` (startup) | server, tools |
-| `mcp_server_unavailable` | `load_mcp_tools` (startup) | server, url, error = exception type or `no_tools` (ERROR; startup then fails) |
+| `mcp_server_unavailable` | `load_mcp_tools` (startup) | server, url, error = exception type or `no_tools` (WARNING; the server is skipped) |
 | `skill_read` | `read_skill_file` | path, status = ok / unknown_path, source = read_skill_file |
 | `tool_locked` | `ProgressiveDisclosure.awrap_tool_call` | tool |
 | `app_error` | `core/errors.py` handler | code, message, path (an `AppError` returned to the client) |
 | `unhandled_error` | `core/errors.py` handler | path (ERROR, with traceback; client gets 500 `internal_error`) |
-| `readiness_check_failed` | `api/routes/health.py: ready` | check, error |
+| `readiness_check_failed` | `api/routes/health.py: _services` (`/ready`, `/status`) | check, error |
 
 Tests use `structlog.testing.capture_logs` (`tests/integration/test_logging.py`); build the app first, then enter `capture_logs`, because `create_app` configures logging.
 
@@ -395,12 +409,13 @@ Tests use `structlog.testing.capture_logs` (`tests/integration/test_logging.py`)
 
 `frontend/` is a React + Vite SPA (Tailwind, shadcn/ui, `motion` for the landing entrance) calling the backend directly (CORS). `src/lib/api.ts` holds the typed REST calls and `streamMessage`; every failed call throws `ApiError` with the backend's `error.message` (`api.ts: errorMessage`, falling back to `Request failed (<status>)`), so toasts show the real reason. Layout (`App.tsx`):
 - **landing** (`components/Landing.tsx: Landing`, shown on every app open, over the app): a Letter Glitch canvas background (`components/LetterGlitch.tsx`), the wordmark "Sidekick" in TeX Gyre Heros Cn Bold that turns blue, grows and lifts near the cursor (`components/VariableProximity.tsx`), "Click anywhere to start →" (Tap on touch screens), a one-line description, and a "Try asking" corner card of five example questions (`Landing.tsx: QUESTIONS`, each answerable by the current skills) that pops in with a spring, the card first and then its rows staggered. Clicks spark (`components/ClickSpark.tsx`). A click anywhere, or Enter with nothing focused, starts the app: it grows as a circle from the click point (`clip-path`, 850 ms) while the landing fades. Clicking an example question also creates a session with that question in the composer (`App.tsx: newSession(question)`, passed to `Chat` as `draft`). The three canvas components are React Bits sources vendored with `npx shadcn add @react-bits/<Name>-TS-TW` (registry in `components.json`); `VariableProximity` had its Google Fonts import removed. With reduced motion the canvas and sparks stay still, the entrance does not animate (`MotionConfig reducedMotion="user"`) and the app opens at once. The app is `inert` while the landing covers it;
-- **rail** (`App.tsx: Rail`, a floating rounded card 248 px wide from `md` up; below that a left `Sheet` opened from the header): the brand, a New session button, the sessions list (icon, title, `Today` / `Yesterday` / date from `updated_at`; the active row, and any row while hovered or focused, shows rename and delete in place of the date) and, at the bottom, the Library button with the document count and a summary by status;
-- **header**: the session title and question count, or `Library` with document and page totals; clicking the title renames the open session, and a delete button sits on the right. Renaming, from the header or a rail row, swaps the title for an inline box (`App.tsx: TitleEditor`): Enter saves a changed, non-empty title (`PATCH /sessions/{id}`), Esc or leaving the box cancels. Deleting a session or a document asks first in a dialog (`components/ConfirmDelete.tsx`). With no session open the page says "What do you need?" with a New session button;
+- **rail** (`App.tsx: Rail`, a floating rounded card 248 px wide from `md` up; below that a left `Sheet` opened from the header): the brand, a New session button, the sessions list (icon, title, `Today` / `Yesterday` / date from `updated_at`; the active row, and any row while hovered or focused, shows rename and delete in place of the date) and, at the bottom, the Library button with the document count and a summary by status, then the Status button with one short line: "Everything working" (green dot) or "Needs attention" (amber; `Status.tsx: needsAttention`: a service down, an MCP server not connected, or no chat model; tracing that is not set up does not count). `App.tsx` loads `GET /status` on open and again whenever the Status view opens;
+- **header**: the session title and question count, `Library` with document and page totals, or `Status` with "Checked just now" / "Checking…" and a Refresh button (its icon spins while checking, not with reduced motion); clicking the title renames the open session, and a delete button sits on the right. Renaming, from the header or a rail row, swaps the title for an inline box (`App.tsx: TitleEditor`): Enter saves a changed, non-empty title (`PATCH /sessions/{id}`), Esc or leaving the box cancels. Deleting a session or a document asks first in a dialog (`components/ConfirmDelete.tsx`). With no session open the page says "What do you need?" with a New session button;
 - **chat** (`components/Chat.tsx`): questions are tinted bubbles on the right; each answer sits on the left beside an "S" mark (markdown, raw HTML skipped). Above the answer, `Chat.tsx: Steps` shows one collapsed line: "N steps", or while the agent works what it is doing now ("Checking the weather…", "Thinking…" before the first step or token) as a colour pulse (`.shimmer` in `index.css`, still with reduced motion). Opened, it lists every tool call of the turn in order in plain words, with running/✓/✗: `read_skill_file` reads as "Picked a skill · Weather" (skill names via `Chat.tsx: SKILL_LABELS`), the other tools as "Searched your documents", "Searched the web" or "Checked the weather" (`TOOL_LABELS`, unknown tools "Used a tool") followed by the call's string args (the query or the city, cut with the full text on hover); the tool id is the row's tooltip. A new session shows "What do you need?" with four example questions that fill the composer, plus a note when the library is empty. The composer is a rounded card: the textarea, a "Model" button whose menu picks the model (id + provider; the current one in its tooltip), the Enter hint and a round send button. A `session_busy` error (another tab is answering this session) removes the question and its placeholder answer, puts the text back in the composer and shows the message as a toast, so the view matches what the backend stored;
 - **citations** (`lib/citations.ts: CITATION`, `parseCitations`): `(file.pdf, p. N)` in an answer, also with the filename in backticks and page lists or ranges (`p. 2, 3`, `pp. 4-6`), renders as a chip "file.pdf · p. N" (`Chat.tsx: markCitations` rewrites it into a `#cite` markdown link that the renderer draws as a chip; consecutive citations of the same file merge into the last one with their pages combined, so a list cited item by item from one PDF shows one chip). `Chat.tsx: CitationChip` looks up a `ready` library document with that filename: when it `has_file`, the chip is a link (↗, titled "Open <file> at page N") that opens `documentFileUrl(id, first cited page)` (`/documents/{id}/file#page=N`) in a new tab, in the browser's PDF viewer; otherwise it stays plain, titled with the reason: "Original not stored. Delete and upload again to open it." (document found without a file) or "This document is no longer in the library." (none found);
 - **side panel** (`components/Sources.tsx`, `xl` and up, chat only), two cards: "Used so far" counts, per skill, the answers that read it (plain names, skill id on hover); "Sources" shows per cited document a strip of its pages with the cited ones filled (numbered tiles up to 12 pages, thin ticks up to 60, page list only beyond), the citation count and pages, then "The web": each distinct `[title](url)` link in the answers (`citations.ts: parseWebLinks`) with its host, then ready documents not cited under "Also in your library". Built from the answer text only; the passages themselves are not shown yet;
 - **Library** (`components/Library.tsx`): a dashed drop zone that is also the file picker button, multi-file. Files upload one at a time, across drops too (a promise queue), with `api.uploadDocument` over `XMLHttpRequest` for upload progress; each file gets a card with a progress ring (`Library.tsx: Ring`): `Queued` → `Uploading · N%` → `Reading pages…` at 100% until the 202 → removed, and the library refreshes for that file. A rejected upload keeps its card with the backend's message and a dismiss button. Table with pages, added time (hidden on phones), a status pill (Ready / Reading… / Failed) and the error under a failed file; polls every 2 s while any document is `pending`; delete after the dialog.
+- **Status** (`components/Status.tsx`): a banner with the most important state (in order: "Chat is unavailable" with no model, "A service is down", "Some skills are off" when an MCP server did not connect, else "Everything is working"), then four sections, two columns from `xl`: Services (checked live; Database, Ollama, Embeddings, Tracing), Chat models (set by API keys; provider, default, "Needs key" with the variable to set), Tools (MCP servers, connected at startup) and Skills (plain names from `Chat.tsx: skillLabel`, "Off" when their tools are missing). Each row: dot, name, detail, a state word and, when something is off, one line saying how to fix it. With no chat model the composer shows "No model available" and the line "Chat needs a model. See Status" under it, which opens this view.
 
 Theme (`frontend/src/index.css`), light only: all colours are CSS variables with shadcn token names in `:root`, and no element gets `.dark` (the `dark` variant is bound to that class, so shadcn's `dark:` classes never apply and the OS setting changes nothing; the toaster is pinned to `theme="light"`). Palette Bone · Volt blue: background `#F2F1EC`, ink `#1D1D1F`, one pop accent `#2F5BFF` (`--primary`, also the focus ring); `--primary-ink` is the accent darkened for text on bone; `--card` / `--muted` / `--sidebar` are the surface (ink mixed into bone), `--accent` is the blue-tinted surface for question bubbles and Ready pills; `--success` / `--warning` / `--destructive` colour document status. Corners are `--radius: 0.75rem`. Faces: TeX Gyre Heros (400, 700) for all text and TeX Gyre Heros Cn Bold for the landing wordmark (`--font-wordmark`), self-hosted as OpenType in `frontend/public/fonts/` under the GUST Font License (text beside them), with Helvetica/Arial fallbacks. The canvas components take hex colours, so `Landing.tsx` repeats the three palette values.
 
@@ -473,7 +488,7 @@ The chat-with-document tests depend on model output and can fail intermittently.
 | One error code for failed turns | the saved reply is the generic `chat_failed` text | specific error codes per failure kind |
 | Read skill text stays in the turn | resent on every model call of the turn | long tool loops → evict old skill text |
 | MCP tools fixed at startup | restart the backend after custom-mcp-server adds, removes or renames a tool | servers change at runtime → reload tools per request |
-| Required MCP servers | the backend does not start without custom-mcp-server, and a server that dies later fails web and weather turns | MCP becomes optional → disable skills whose tools are missing |
+| MCP state fixed at startup | a server down at startup leaves its skills disabled until the backend restarts; a server that dies later fails web and weather turns | servers come and go → reconnect and re-enable skills at runtime |
 | Web text guarded by the prompt only | an instruction inside a web snippet is handled only by the "tool results are information" rule | web answers matter more → filter or quote snippets |
 | Deterministic evals only | 5 questions on one PDF; no judge for faithfulness or for declining off-topic questions, no Langfuse dataset runs | answer quality must be tracked across releases → Langfuse datasets + an LLM judge |
 | Model may skip retrieval on familiar topics | before the pre-read was removed, "Tell me about chain of thought prompting" answered "no information" without searching; not re-measured | still failing → force a first `retrieve_from_documents` call (`tool_choice`) |

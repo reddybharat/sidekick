@@ -70,6 +70,7 @@ interface Props {
   modelId: string
   onModelChange: (id: string) => void
   onTurnEnded: () => void
+  onOpenStatus: () => void
   /** Text to start the composer with, such as an example question picked on the landing page. */
   draft?: string
 }
@@ -87,6 +88,7 @@ export function Chat({
   modelId,
   onModelChange,
   onTurnEnded,
+  onOpenStatus,
   draft = '',
 }: Props) {
   const [input, setInput] = useState(draft)
@@ -221,12 +223,24 @@ export function Chat({
             </Button>
           </div>
         </form>
+        {models.length === 0 && (
+          <p className="mx-auto mt-2 w-full max-w-[760px] px-3 text-[13px] text-muted-foreground">
+            Chat needs a model.{' '}
+            <button
+              type="button"
+              onClick={onOpenStatus}
+              className="rounded text-primary-ink underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              See Status
+            </button>
+          </p>
+        )}
       </div>
     </div>
   )
 }
 
-function providerLabel(provider: string): string {
+export function providerLabel(provider: string): string {
   return provider === 'groq' ? 'Groq' : 'Google'
 }
 
@@ -242,6 +256,7 @@ function ModelPicker({
   disabled: boolean
 }) {
   const current = models.find((m) => m.id === modelId)
+  if (models.length === 0) return <span className="px-1 text-xs text-muted-foreground">No model available</span>
   if (!current) return null
   return (
     <DropdownMenu>

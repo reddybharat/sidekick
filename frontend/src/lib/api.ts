@@ -18,6 +18,16 @@ export interface ModelInfo {
   supports_tools: boolean
 }
 
+export interface Status {
+  // Live checks: database, ollama, embeddings.
+  services: Record<string, boolean>
+  tracing: boolean
+  // Startup state: models by API key (not pinged), MCP servers and skills as loaded then.
+  models: { id: string; provider: string; model_name: string; available: boolean }[]
+  mcp_servers: { name: string; tools: string[]; error: string | null }[]
+  skills: { name: string; missing_tools: string[] }[]
+}
+
 export type DocumentStatus = 'pending' | 'ready' | 'failed'
 
 export interface LibraryDocument {
@@ -71,6 +81,7 @@ export const api = {
   listTurns: (id: string) => request<Turn[]>(`/sessions/${id}/messages`),
   // The first model is the backend's default.
   listModels: () => request<ModelInfo[]>('/models'),
+  getStatus: () => request<Status>('/status'),
   listDocuments: () => request<LibraryDocument[]>('/documents'),
   // XMLHttpRequest, because fetch reports no upload progress.
   uploadDocument: (file: File, onProgress: (fraction: number) => void) =>

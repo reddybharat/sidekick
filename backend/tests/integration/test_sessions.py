@@ -1,14 +1,10 @@
 import uuid
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.domain.models import DEFAULT_SESSION_TITLE
 from app.main import create_app
-
-# The app does not start without its MCP servers.
-pytestmark = pytest.mark.usefixtures("mcp_servers")
 
 
 def _client(database_url: str, owner_id: str = "local") -> TestClient:
@@ -73,3 +69,22 @@ def test_history_is_empty_for_a_new_session_and_private_to_its_owner(
 
     with _client(migrated_database_url, owner_id="bob") as bob:
         assert bob.get(f"/sessions/{session_id}/messages").status_code == 404
+
+
+def test_without_a_chat_model_the_app_runs_and_chat_is_refused(
+    migrated_database_url: str,
+) -> None:
+    # No Gemini or Groq key (the autouse fixture's fake Groq key is overridden), no MCP server.
+    settings = Settings(
+        database_url=migrated_database_url, groq_api_key=None, mcp_servers={}, log_json=False
+    )
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/models").json() == []
+        session_id = client.post("/sessions", json={}).json()["id"]
+        history = client.get(f"/sessions/{session_id}/messages")
+        refused = client.post(f"/sessions/{session_id}/messages", json={"text": "Hi"})
+
+    assert history.status_code == 200
+    assert history.json() == []
+    assert refused.status_code == 503
+    assert refused.json()["error"]["code"] == "no_chat_model"
