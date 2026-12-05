@@ -12,7 +12,7 @@ Primary audience: reviewers, interviewers and engineers evaluating the project a
 
 ## Product Purpose
 
-A local chat-with-your-PDFs app. One agent answers each question from the owner's document library and cites the pages it used; it can also search the web (cited as links) and check the weather. Success means a first-time evaluator can upload a PDF, get a grounded answer with page citations within minutes, and understand how the agent reached it.
+A local personal assistant, not a "chat with PDFs" app. One agent answers each question from the owner's document library (citing the pages it used), the web (cited as links) and live tools such as the weather, with skills and models configured in code. Success means a first-time evaluator gets a grounded, cited answer within minutes and can see how the agent reached it. UI copy names no tools or models beyond the model picker.
 
 ## Positioning
 
@@ -25,6 +25,7 @@ Four claims, all true of this codebase:
 
 ## Operating Context
 
+- A landing page on every app open: the reactive "Sidekick" wordmark over a Letter Glitch background, "Click anywhere to start", and five example questions that start a session with the question filled in.
 - Two views: **Library** (drag-and-drop or pick PDFs; each document shows a status: pending, ready or failed) and **Chat** (sessions in a sidebar; new, rename, delete).
 - Sessions keep their history. The backend saves every turn, the UI reloads a session's turns when it is opened, and the last few turns (`history_max_turns`, 5 by default) reach the model as context. Document facts are always searched again.
 - Answers stream over SSE as `token`, `tool_start` / `tool_end` (tool name, args, ok), `done` (input/output tokens, latency) and `error` (code, message) events. Every session searches all of the owner's `ready` documents.
@@ -33,16 +34,16 @@ Four claims, all true of this codebase:
 
 ## Capabilities and Constraints
 
-- Stack: React 19 + Vite + Tailwind v4 + shadcn/ui (radix), lucide icons, `next-themes` for light and dark, `sonner` toasts, `react-markdown` for answers.
+- Stack: React 19 + Vite + Tailwind v4 + shadcn/ui (radix), lucide icons, `sonner` toasts, `react-markdown` for answers, `motion` for the landing entrance, and three React Bits components vendored as source (Letter Glitch, Variable Proximity, Click Spark).
 - Desktop-first. Mobile is secondary but must not break.
-- shadcn/ui stays the component base. Per `CLAUDE.md`: neutral palette with one accent, light and dark through CSS variables, lucide icons only where they carry meaning, no gradients or glow.
+- shadcn/ui stays the component base. Per `CLAUDE.md`: a minimal base with one pop accent, light only, through CSS variables; lucide icons only where they carry meaning; no gradients or glow. Screens after the landing borrow BoardUI patterns (floating sidebar, two-row composer, drop zone with progress ring, confirm dialog), rebuilt in this stack.
 - Single owner (`DEFAULT_OWNER_ID`). Auth is planned, not built.
 - Terminology: "session" (not conversation or chat), "Library", "document", "skill", "tool".
 
 ## Brand Commitments
 
-- Visual direction chosen by the developer on 2026-11-07: "Stone Indigo" colours (warm grey neutrals, one indigo accent) with "Brick" styling (2px corners, Albert Sans, formal, flat). It must look new, not like the default shadcn shell: no hamburger-driven collapsible sidebar and no chat bubbles.
-- Every UI change is shown to the developer in light and dark mode before it is built.
+- Visual direction chosen by the developer on 2026-12-05: palette Bone · Volt blue (background `#F2F1EC`, ink `#1D1D1F`, one pop accent `#2F5BFF`), light mode only; text in TeX Gyre Heros (free stand-in for Neue Haas Grotesk Display Pro) and the landing wordmark in TeX Gyre Heros Cn Bold, both self-hosted; rounded corners (0.75rem). Chat bubbles are allowed: questions on the right, answers on the left.
+- Every UI change is shown to the developer before it is built.
 
 ## Evidence on Hand
 

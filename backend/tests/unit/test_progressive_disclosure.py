@@ -116,7 +116,7 @@ async def test_citation_rules_live_in_the_skill_and_results_are_passages_only() 
 
     assert found == "[report.pdf, page 3]\nBudget 4.2 M."
     assert empty == NO_HITS
-    assert "Cite every fact as (filename, p. N)" in RETRIEVING.text
+    assert "Cite as (filename, p. N)" in RETRIEVING.text
 
 
 async def test_read_skill_file_returns_the_file_or_lists_valid_paths() -> None:

@@ -2,11 +2,18 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
+/* Light only: no element gets .dark, so shadcn's dark: classes never apply (without this they follow the OS). */
 @custom-variant dark (&:is(.dark *));
+
+/* TeX Gyre Heros and Heros Cn, GUST Font License (public/fonts/GUST-FONT-LICENSE.txt). */
+@font-face { font-family: 'TeX Gyre Heros'; src: url('/fonts/texgyreheros-regular.otf') format('opentype'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'TeX Gyre Heros'; src: url('/fonts/texgyreheros-bold.otf') format('opentype'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'TeX Gyre Heros Cn'; src: url('/fonts/texgyreheroscn-bold.otf') format('opentype'); font-weight: 700; font-display: swap; }
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: 'Albert Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --font-sans: 'TeX Gyre Heros', 'Helvetica Neue', Arial, system-ui, sans-serif;
+    --font-wordmark: 'TeX Gyre Heros Cn', 'Arial Narrow', sans-serif;
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -34,6 +41,7 @@
     --color-secondary: var(--secondary);
     --color-primary-foreground: var(--primary-foreground);
     --color-primary: var(--primary);
+    --color-primary-ink: var(--primary-ink);
     --color-popover-foreground: var(--popover-foreground);
     --color-popover: var(--popover);
     --color-card-foreground: var(--card-foreground);
@@ -49,78 +57,44 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Palette: Stone Indigo. Corners: 2px. Face: Albert Sans. */
+/* Palette: Bone · Volt blue, light only. Muted tones are ink mixed into bone. */
 :root {
-    --background: #FAFAF9;
-    --foreground: #1C1B19;
-    --card: #FFFFFF;
-    --card-foreground: #1C1B19;
-    --popover: #FFFFFF;
-    --popover-foreground: #1C1B19;
-    --primary: #4B4ACF;
+    --background: #F2F1EC;
+    --foreground: #1D1D1F;
+    --card: #EBEAE5;
+    --card-foreground: #1D1D1F;
+    --popover: #F2F1EC;
+    --popover-foreground: #1D1D1F;
+    --primary: #2F5BFF;
     --primary-foreground: #FFFFFF;
-    --secondary: #F1F0EE;
-    --secondary-foreground: #1C1B19;
-    --muted: #F1F0EE;
-    --muted-foreground: #6B6761;
-    --accent: #ECECFB;
-    --accent-foreground: #1C1B19;
+    /* The accent as text on bone, darker for contrast. */
+    --primary-ink: #2A4AC0;
+    --secondary: #EBEAE5;
+    --secondary-foreground: #1D1D1F;
+    --muted: #EBEAE5;
+    --muted-foreground: #5D5D5D;
+    --accent: #DBDFEE;
+    --accent-foreground: #1D1D1F;
     --destructive: #B42318;
-    --success: #1E7A46;
-    --warning: #9A6200;
-    --border: #E1DFDB;
-    --input: #CFCCC6;
-    --ring: #4B4ACF;
+    --success: #1A6B3D;
+    --warning: #855400;
+    --border: #D4D3CF;
+    --input: #BFBEBB;
+    --ring: #2F5BFF;
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);
-    --radius: 0.125rem;
-    --sidebar: #F1F0EE;
-    --sidebar-foreground: #1C1B19;
-    --sidebar-primary: #4B4ACF;
+    --radius: 0.75rem;
+    --sidebar: #EBEAE5;
+    --sidebar-foreground: #1D1D1F;
+    --sidebar-primary: #2F5BFF;
     --sidebar-primary-foreground: #FFFFFF;
-    --sidebar-accent: #ECECFB;
-    --sidebar-accent-foreground: #1C1B19;
-    --sidebar-border: #E1DFDB;
-    --sidebar-ring: #4B4ACF;
-}
-
-.dark {
-    --background: #161513;
-    --foreground: #ECEAE6;
-    --card: #22211E;
-    --card-foreground: #ECEAE6;
-    --popover: #22211E;
-    --popover-foreground: #ECEAE6;
-    --primary: #8A89F0;
-    --primary-foreground: #10102A;
-    --secondary: #1B1A18;
-    --secondary-foreground: #ECEAE6;
-    --muted: #1B1A18;
-    --muted-foreground: #A09B93;
-    --accent: #26254A;
-    --accent-foreground: #ECEAE6;
-    --destructive: #F07A6E;
-    --success: #5CC38A;
-    --warning: #E3B34F;
-    --border: #2E2C29;
-    --input: #3D3A36;
-    --ring: #8A89F0;
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --sidebar: #1B1A18;
-    --sidebar-foreground: #ECEAE6;
-    --sidebar-primary: #8A89F0;
-    --sidebar-primary-foreground: #10102A;
-    --sidebar-accent: #26254A;
-    --sidebar-accent-foreground: #ECEAE6;
-    --sidebar-border: #2E2C29;
-    --sidebar-ring: #8A89F0;
+    --sidebar-accent: #DBDFEE;
+    --sidebar-accent-foreground: #1D1D1F;
+    --sidebar-border: #D4D3CF;
+    --sidebar-ring: #2F5BFF;
 }
 
 @layer base {
@@ -137,3 +111,8 @@
     @apply bg-primary/25;
     }
 }
+
+/* Live agent step: a solid colour pulse, no gradient. */
+.shimmer { color: var(--muted-foreground); animation: shimmer 1.4s ease-in-out infinite; }
+@keyframes shimmer { 50% { color: var(--foreground); } }
+@media (prefers-reduced-motion: reduce) { .shimmer { animation: none; } }

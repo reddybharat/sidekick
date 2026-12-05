@@ -15,7 +15,8 @@ allowed-tools: retrieve_from_documents
 
 ## How to answer
 - Answer only from the passages. Combine them when the question needs it.
-- Cite every fact as (filename, p. N) using the page in its header. Never guess a page.
+- Cite as (filename, p. N) using the page in its header. Never guess a page.
+- Keep facts from one document together and cite them once, at the end of the sentence or in the line that introduces a list, with every page used: (filename, pp. 2, 5).
 - Quote exactly only when the wording matters.
 - If passages disagree, report both with their citations.
 - Nothing relevant after two searches: the documents don't contain the answer. Say so, then use another skill that can answer it.

@@ -1,8 +1,9 @@
 import { cn } from 'cn'
-import { ArrowRight, Check, ChevronDown, ExternalLink, LoaderCircle, X } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, ExternalLink, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import { toast } from 'sonner'
+import { QUESTIONS } from '@/components/Landing'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -13,7 +14,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Textarea } from '@/components/ui/textarea'
 import { documentFileUrl, type LibraryDocument, type ModelInfo, streamMessage } from '@/lib/api'
-import { CITATION } from '@/lib/citations'
+import { CITATION, parsePages } from '@/lib/citations'
 
 const MAX_MESSAGE_CHARS = 8000
 // Skills reach the agent as read_skill_file calls (pre-reads included) with args.path = '<name>/SKILL.md'.
@@ -23,10 +24,26 @@ const SKILL_FILE_SUFFIX = /\/SKILL\.md$/
 const CITE_HREF = '#cite'
 // Backend services/chat.py: SESSION_BUSY_CODE, another tab is answering this session.
 const SESSION_BUSY_CODE = 'session_busy'
+const SUGGESTIONS = 4
 const CHIP =
-  'mx-0.5 inline-flex items-baseline gap-1 border bg-card px-1.5 text-xs leading-5 whitespace-nowrap'
+  'mx-0.5 inline-flex items-baseline gap-1 rounded-md border bg-card px-1.5 text-[11px] leading-5 whitespace-nowrap align-[1px]'
 const NOT_STORED_TITLE = 'Original not stored. Delete and upload again to open it.'
 const NOT_IN_LIBRARY_TITLE = 'This document is no longer in the library.'
+
+// Plain-language names for the backend skills (backend/app/agent/skills/<name>) and their tools
+// (allowed-tools); ids show only in tooltips. Unknown ones fall back to their id or a generic label.
+const SKILL_LABELS: Record<string, string> = {
+  'checking-the-weather': 'Weather',
+  'retrieving-from-documents': 'Your documents',
+  'searching-the-web': 'The web',
+}
+const TOOL_LABELS: Record<string, { done: string; live: string }> = {
+  [READ_SKILL_FILE]: { done: 'Picked a skill', live: 'Picking a skill…' },
+  retrieve_from_documents: { done: 'Searched your documents', live: 'Searching your documents…' },
+  web_search: { done: 'Searched the web', live: 'Searching the web…' },
+  get_weather: { done: 'Checked the weather', live: 'Checking the weather…' },
+}
+const OTHER_TOOL = { done: 'Used a tool', live: 'Working…' }
 
 export interface ToolStep {
   id: string
@@ -53,6 +70,12 @@ interface Props {
   modelId: string
   onModelChange: (id: string) => void
   onTurnEnded: () => void
+  /** Text to start the composer with, such as an example question picked on the landing page. */
+  draft?: string
+}
+
+export function skillLabel(name: string): string {
+  return SKILL_LABELS[name] ?? name
 }
 
 export function Chat({
@@ -64,10 +87,12 @@ export function Chat({
   modelId,
   onModelChange,
   onTurnEnded,
+  draft = '',
 }: Props) {
-  const [input, setInput] = useState('')
+  const [input, setInput] = useState(draft)
   const [busy, setBusy] = useState(false)
   const bottom = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' })
@@ -118,37 +143,54 @@ export function Chat({
   return (
     <div className="flex h-full flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-[736px] flex-col gap-2.5 px-4 py-7 md:px-7" aria-live="polite">
-          {documents.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Your library is empty. Upload PDFs in Library to ask questions about them.
-            </p>
-          ) : (
-            turns.length === 0 && (
-              <p className="text-sm text-muted-foreground">
-                Ask a question about your documents. Answers cite the pages they come from.
+        {turns.length === 0 ? (
+          <div className="mx-auto flex min-h-full max-w-[640px] flex-col justify-center px-4 py-8">
+            <h2 className="mb-6 text-3xl font-bold tracking-tight sm:text-4xl">What do you need?</h2>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {QUESTIONS.slice(0, SUGGESTIONS).map((x) => (
+                <button
+                  key={x.q}
+                  type="button"
+                  onClick={() => {
+                    setInput(x.q)
+                    box.current?.focus()
+                  }}
+                  className="rounded-xl border bg-card p-3 text-left text-sm outline-none transition-colors hover:border-primary focus-visible:ring-3 focus-visible:ring-ring/50"
+                >
+                  <span className="mb-1 block text-[10px] tracking-[0.12em] text-primary-ink uppercase">{x.tag}</span>
+                  {x.q}
+                </button>
+              ))}
+            </div>
+            {documents.length === 0 && (
+              <p className="mt-4 text-sm text-muted-foreground">
+                Your library is empty. Add PDFs in Library to ask about them.
               </p>
-            )
-          )}
-          {turns.map((t) =>
-            t.role === 'user' ? (
-              <Question key={t.id} turn={t} />
-            ) : (
-              <Answer key={t.id} turn={t} documents={documents} />
-            ),
-          )}
-          <div ref={bottom} />
-        </div>
+            )}
+          </div>
+        ) : (
+          <div className="mx-auto flex max-w-[760px] flex-col gap-6 px-4 pt-2 pb-6" aria-live="polite">
+            {turns.map((t) =>
+              t.role === 'user' ? (
+                <Question key={t.id} turn={t} />
+              ) : (
+                <Answer key={t.id} turn={t} documents={documents} />
+              ),
+            )}
+            <div ref={bottom} />
+          </div>
+        )}
       </div>
-      <div className="px-4 pt-3 pb-5 md:px-7">
+      <div className="px-2 pb-1 sm:px-4">
         <form
-          className="mx-auto max-w-[680px] border border-input bg-card transition-shadow focus-within:border-primary focus-within:ring-3 focus-within:ring-accent"
+          className="mx-auto w-full max-w-[760px] rounded-2xl border bg-card p-3 transition-colors focus-within:border-primary"
           onSubmit={(e) => {
             e.preventDefault()
             void send()
           }}
         >
           <Textarea
+            ref={box}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -157,23 +199,25 @@ export function Chat({
                 void send()
               }
             }}
-            placeholder="Ask about your documents"
-            aria-label="Question"
+            placeholder="Ask Sidekick anything…"
+            aria-label="Message Sidekick"
             maxLength={MAX_MESSAGE_CHARS}
-            className="max-h-48 min-h-12 resize-none border-0 bg-transparent px-3.5 pt-3 focus-visible:ring-0 dark:bg-transparent"
-            rows={1}
+            className="max-h-48 min-h-12 resize-none border-0 bg-transparent px-1 py-0 text-[15px] shadow-none focus-visible:ring-0"
+            rows={2}
           />
-          <div className="flex items-center gap-2.5 px-2 pt-1 pb-2">
+          <div className="mt-1 flex items-center gap-2">
             <ModelPicker models={models} modelId={modelId} onChange={onModelChange} disabled={busy} />
-            <span className="ml-auto hidden text-xs text-muted-foreground sm:inline">
-              Enter to send · Shift+Enter for a new line
+            <span className="ml-auto hidden text-[11px] text-muted-foreground sm:inline">
+              Enter to send · Shift+Enter new line
             </span>
             <Button
               type="submit"
-              className="ml-auto font-semibold sm:ml-0"
+              size="icon"
+              aria-label="Send"
+              className="ml-auto rounded-full active:scale-95 sm:ml-0"
               disabled={busy || !modelId || !input.trim()}
             >
-              Send <ArrowRight />
+              <ArrowUp />
             </Button>
           </div>
         </form>
@@ -202,9 +246,16 @@ function ModelPicker({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="outline" size="xs" disabled={disabled} aria-label="Choose model">
-          {current.id}
-          <span className="text-muted-foreground">{providerLabel(current.provider)}</span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabled}
+          aria-label={`Model: ${current.id}`}
+          title={`${current.id} · ${providerLabel(current.provider)}`}
+          className="min-w-0 bg-transparent"
+        >
+          <span className="max-w-48 truncate">{current.id}</span>
           <ChevronDown className="text-muted-foreground" />
         </Button>
       </DropdownMenuTrigger>
@@ -213,9 +264,7 @@ function ModelPicker({
           {models.map((m) => (
             <DropdownMenuRadioItem key={m.id} value={m.id}>
               {m.id}
-              <span className="ml-auto pl-4 text-xs text-muted-foreground">
-                {providerLabel(m.provider)}
-              </span>
+              <span className="ml-auto pl-4 text-xs text-muted-foreground">{providerLabel(m.provider)}</span>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
@@ -224,26 +273,48 @@ function ModelPicker({
   )
 }
 
+function skillName(path: unknown): string {
+  return String(path ?? '').trim().replace(SKILL_FILE_SUFFIX, '')
+}
+
 function addSkill(skills: string[], path: unknown): string[] {
-  const name = String(path ?? '').trim().replace(SKILL_FILE_SUFFIX, '')
+  const name = skillName(path)
   return !name || skills.includes(name) ? skills : [...skills, name]
 }
 
 function Question({ turn }: { turn: Turn }) {
   return (
-    <h2 className="mt-4 border-t pt-6 text-[15.5px] leading-snug font-semibold tracking-[-0.005em] whitespace-pre-wrap first:mt-0 first:border-t-0 first:pt-0">
+    <div className="max-w-[85%] self-end rounded-2xl rounded-br-md bg-accent px-4 py-2.5 whitespace-pre-wrap sm:max-w-[75%]">
       {turn.text}
-    </h2>
+    </div>
   )
 }
 
 /** Rewrites "(file.pdf, p. N)" as a markdown link the renderer turns into a page chip; this also
- * catches citations whose filename the model wrapped in backticks. */
+ * catches citations whose filename the model wrapped in backticks. Consecutive citations of one file
+ * merge into the last one, so a list drawn from one PDF shows a single chip. */
 function markCitations(text: string): string {
-  return text.replace(CITATION, (_, file: string, pages: string) => {
-    const list = pages.replace(/\s+/g, ' ').replace(/\s*,\s*/g, ', ')
-    return `[${file.trim()}](${CITE_HREF} "${list}")`
+  const cites = [...text.matchAll(CITATION)]
+  let out = ''
+  let end = 0
+  let run: RegExpExecArray[] = []
+  cites.forEach((m, i) => {
+    const file = m[1].trim()
+    const before = text.slice(end, m.index)
+    end = m.index + m[0].length
+    run.push(m)
+    if (cites[i + 1]?.[1].trim() === file) {
+      out += before.trimEnd()
+      return
+    }
+    const list =
+      run.length === 1
+        ? m[2].replace(/\s+/g, ' ').replace(/\s*,\s*/g, ', ')
+        : [...new Set(run.flatMap((c) => parsePages(c[2])))].sort((a, b) => a - b).join(', ')
+    out += `${before}[${file}](${CITE_HREF} "${list}")`
+    run = []
   })
+  return out + text.slice(end)
 }
 
 function CitationChip({
@@ -257,15 +328,14 @@ function CitationChip({
 }) {
   // shortcut: matches by filename, first match; two library PDFs with the same name → cite by document id
   const doc = documents.find((d) => d.status === 'ready' && d.filename === file)
-  // The chip shows only the file name; the cited pages are in its title and the Sources panel.
   const cited = `${/[-–,]/.test(pages) ? 'pp.' : 'p.'} ${pages}`
   if (!doc?.has_file)
     return (
       <span
         className={cn(CHIP, 'text-muted-foreground')}
-        title={`${cited} · ${doc ? NOT_STORED_TITLE : NOT_IN_LIBRARY_TITLE}`}
+        title={doc ? NOT_STORED_TITLE : NOT_IN_LIBRARY_TITLE}
       >
-        {file}
+        {file} · {cited}
       </span>
     )
   const page = Number.parseInt(pages, 10)
@@ -276,81 +346,106 @@ function CitationChip({
       rel="noreferrer"
       title={`Open ${file} at page ${page}`}
       aria-label={`Open ${file} at page ${page} (new tab)`}
-      className={cn(CHIP, 'border-input text-foreground! no-underline! hover:border-primary')}
+      className={cn(CHIP, 'text-foreground! no-underline! transition-colors hover:border-primary hover:text-primary-ink!')}
     >
-      {file}
-      <ExternalLink className="size-2.75 self-center text-primary" aria-hidden="true" />
+      {file} · {cited}
+      <ExternalLink className="size-2.75 self-center text-primary-ink" aria-hidden="true" />
     </a>
   )
 }
 
 function Answer({ turn, documents }: { turn: Turn; documents: LibraryDocument[] }) {
   return (
-    <div className="flex flex-col gap-2.5">
-      {turn.text && (
-        <div className="max-w-[66ch] space-y-3 text-sm leading-relaxed [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-2 [&_code]:bg-muted [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:bg-muted [&_pre]:p-3 [&_ul]:list-disc [&_ul]:pl-5">
-          <Markdown
-            skipHtml
-            components={{
-              a: ({ href, title, children }) =>
-                href === CITE_HREF ? (
-                  <CitationChip file={[children].flat().join('')} pages={title ?? ''} documents={documents} />
-                ) : (
-                  <a href={href} target="_blank" rel="noreferrer">
-                    {children}
-                  </a>
-                ),
-            }}
-          >
-            {markCitations(turn.text)}
-          </Markdown>
-        </div>
-      )}
-      {turn.error && <p className="text-sm text-destructive">{turn.error}</p>}
-      {!turn.text && !turn.error && (
-        <p className="text-sm text-muted-foreground motion-safe:animate-pulse">Thinking…</p>
-      )}
-      <Trace skills={turn.skills} tools={turn.tools.filter((s) => s.name !== READ_SKILL_FILE)} />
-    </div>
+    <article className="flex max-w-full gap-3 self-start sm:max-w-[92%]">
+      <span
+        className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-lg bg-foreground text-[11px] font-bold text-background"
+        aria-hidden="true"
+      >
+        S
+      </span>
+      <div className="flex min-w-0 flex-col gap-2 leading-relaxed">
+        <Steps turn={turn} />
+        {turn.text && (
+          <div className="max-w-[66ch] space-y-3 [&_a]:text-primary-ink [&_a]:underline [&_a]:underline-offset-2 [&_code]:rounded [&_code]:bg-card [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-card [&_pre]:p-3 [&_ul]:list-disc [&_ul]:pl-5">
+            <Markdown
+              skipHtml
+              components={{
+                a: ({ href, title, children }) =>
+                  href === CITE_HREF ? (
+                    <CitationChip file={[children].flat().join('')} pages={title ?? ''} documents={documents} />
+                  ) : (
+                    <a href={href} target="_blank" rel="noreferrer">
+                      {children}
+                    </a>
+                  ),
+              }}
+            >
+              {markCitations(turn.text)}
+            </Markdown>
+          </div>
+        )}
+        {turn.error && <p className="text-sm text-destructive">{turn.error}</p>}
+      </div>
+    </article>
   )
 }
 
 function StepState({ ok }: { ok?: boolean }) {
   if (ok === undefined)
-    return <LoaderCircle className="size-3.5 motion-safe:animate-spin" aria-label="running" />
+    return <LoaderCircle className="size-3 motion-safe:animate-spin" aria-label="running" />
   return ok ? (
-    <Check className="size-3.5 text-success" aria-label="succeeded" />
+    <Check className="size-3 text-success" aria-label="succeeded" />
   ) : (
-    <X className="size-3.5 text-destructive" aria-label="failed" />
+    <X className="size-3 text-destructive" aria-label="failed" />
   )
 }
 
-function Trace({ skills, tools }: { skills: string[]; tools: ToolStep[] }) {
-  if (skills.length === 0 && tools.length === 0) return null
+/** What a step worked on: the skill it read, or the query or city it was given. */
+function stepDetail(step: ToolStep): string {
+  if (step.name === READ_SKILL_FILE) return skillLabel(skillName(step.args?.path))
+  return Object.values(step.args ?? {})
+    .filter((v) => typeof v === 'string')
+    .join(', ')
+}
+
+/** The agent's steps as one collapsed line ("3 steps", or what it is doing now) that opens into a list. */
+function Steps({ turn }: { turn: Turn }) {
+  const [open, setOpen] = useState(false)
+  const running = turn.tools.find((s) => s.ok === undefined)
+  const waiting = !turn.text && !turn.error
+  const live = running ? (TOOL_LABELS[running.name] ?? OTHER_TOOL).live : waiting ? 'Thinking…' : null
+  if (turn.tools.length === 0)
+    return live && <p className="shimmer text-xs">{live}</p>
+  const count = `${turn.tools.length} ${turn.tools.length === 1 ? 'step' : 'steps'}`
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-      {skills.map((name) => (
-        <span key={name}>
-          Skill <code className="font-mono text-[11.5px] text-foreground/75">{name}</code>
-        </span>
-      ))}
-      {tools.map((s) => {
-        // The query or city, so repeated calls of one tool read as different searches.
-        const input = Object.values(s.args ?? {})
-          .filter((v) => typeof v === 'string')
-          .join(', ')
-        return (
-          <span key={s.id} className="inline-flex min-w-0 items-center gap-1">
-            Tool <code className="font-mono text-[11.5px] text-foreground/75">{s.name}</code>
-            {input && (
-              <span className="max-w-[40ch] truncate" title={input}>
-                “{input}”
-              </span>
-            )}
-            <StepState ok={s.ok} />
-          </span>
-        )
-      })}
+    <div>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex items-center gap-1.5 rounded text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
+        {live ? <span className="shimmer">{live}</span> : count}
+        <ChevronDown className={cn('size-3 transition-transform', open && 'rotate-180')} aria-hidden="true" />
+      </button>
+      {open && (
+        <ol className="mt-2 ml-1 space-y-1 border-l-2 border-primary pl-3 text-xs text-muted-foreground">
+          {turn.tools.map((s) => {
+            const detail = stepDetail(s)
+            return (
+              <li key={s.id} className="flex min-w-0 items-center gap-1.5" title={s.name}>
+                <span className="shrink-0">{(TOOL_LABELS[s.name] ?? OTHER_TOOL).done}</span>
+                {detail && (
+                  <span className="truncate text-foreground" title={detail}>
+                    · {detail}
+                  </span>
+                )}
+                <StepState ok={s.ok} />
+              </li>
+            )
+          })}
+        </ol>
+      )}
     </div>
   )
 }

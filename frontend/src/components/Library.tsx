@@ -1,9 +1,9 @@
 import { cn } from 'cn'
-import { Trash2, Upload, X } from 'lucide-react'
+import { FileText, Trash2, Upload, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { ConfirmDelete } from '@/components/ConfirmDelete'
 import { Button } from '@/components/ui/button'
-import { Progress } from '@/components/ui/progress'
 import {
   Table,
   TableBody,
@@ -27,10 +27,10 @@ interface UploadRow {
   error?: string
 }
 
-const STATUS: Record<DocumentStatus, { label: string; text: string; dot: string }> = {
-  ready: { label: 'Ready', text: 'text-success', dot: 'bg-success' },
-  pending: { label: 'Processing', text: 'text-warning', dot: 'bg-warning motion-safe:animate-pulse' },
-  failed: { label: 'Failed', text: 'text-destructive', dot: 'bg-destructive' },
+const STATUS: Record<DocumentStatus, { label: string; pill: string }> = {
+  ready: { label: 'Ready', pill: 'bg-accent text-primary-ink' },
+  pending: { label: 'Reading…', pill: 'border motion-safe:animate-pulse' },
+  failed: { label: 'Failed', pill: 'bg-foreground text-background' },
 }
 
 const ADDED_FORMAT: Intl.DateTimeFormatOptions = {
@@ -40,12 +40,17 @@ const ADDED_FORMAT: Intl.DateTimeFormatOptions = {
   minute: '2-digit',
 }
 
+const HEAD = 'text-[10px] font-normal tracking-[0.12em] text-muted-foreground uppercase'
+const DELETE_DESCRIPTION =
+  'Sidekick can no longer search it. Answers that cite it keep their text, but their page links stop working.'
+
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : 'failed')
 
 export function Library({ documents, onChanged }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
   const [uploads, setUploads] = useState<UploadRow[]>([])
+  const [deleting, setDeleting] = useState<LibraryDocument | null>(null)
   // Files go up one at a time, across drops too: bounded server memory and meaningful progress.
   const queue = useRef<Promise<void>>(Promise.resolve())
 
@@ -82,8 +87,11 @@ export function Library({ documents, onChanged }: Props) {
   const pending = documents.filter((d) => d.status === 'pending').length
 
   return (
-    <div className="mx-auto flex max-w-[936px] flex-col gap-5 px-4 py-6 md:px-7">
-      <div
+    <div className="mx-auto flex max-w-[880px] flex-col gap-3 px-4 pt-2 pb-6">
+      <p className="mb-3 text-muted-foreground">PDFs Sidekick can read. They stay on this machine.</p>
+      <button
+        type="button"
+        onClick={() => input.current?.click()}
         onDragOver={(e) => {
           e.preventDefault()
           setOver(true)
@@ -95,19 +103,18 @@ export function Library({ documents, onChanged }: Props) {
           upload(e.dataTransfer.files)
         }}
         className={cn(
-          'flex flex-wrap items-center gap-3.5 border border-dashed border-input bg-muted px-5 py-4.5 text-sm text-muted-foreground',
-          over && 'border-primary bg-accent',
+          'flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed p-8 text-center outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50',
+          over ? 'border-primary bg-accent' : 'bg-card hover:border-primary',
         )}
       >
-        <Upload className="size-5 text-primary" aria-hidden="true" />
-        <span className="min-w-0 flex-1">
-          <b className="font-semibold text-foreground">Drop PDFs here</b> to add them to your library.
-          Pages are indexed on this machine.
+        <span className="grid size-10 place-items-center rounded-xl bg-primary text-primary-foreground">
+          <Upload className="size-5" aria-hidden="true" />
         </span>
-        <Button className="font-semibold" onClick={() => input.current?.click()}>
-          <Upload /> Choose files
-        </Button>
-      </div>
+        <span className="font-bold">
+          Drop PDFs here or <span className="text-primary-ink underline underline-offset-2">browse</span>
+        </span>
+        <span className="text-xs text-muted-foreground">PDF only · pages are read on this machine</span>
+      </button>
       <input
         ref={input}
         type="file"
@@ -120,60 +127,56 @@ export function Library({ documents, onChanged }: Props) {
         }}
       />
       {uploads.length > 0 && (
-        <ul aria-label="Uploads" className="flex flex-col border bg-card">
+        <ul aria-label="Uploads" className="flex flex-col gap-2">
           {uploads.map((u) => (
-            <li key={u.key} className="flex flex-col gap-2 px-3.5 py-2.5 not-first:border-t">
-              <div className="flex items-start gap-3">
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="truncate text-sm font-medium" title={u.name}>
-                    {u.name}
-                  </span>
-                  {u.error && (
-                    <span role="alert" className="text-[12.5px] text-destructive">
-                      {u.error}
-                    </span>
-                  )}
+            <li key={u.key} className="flex items-center gap-3 rounded-xl border bg-card p-3">
+              {!u.error && <Ring fraction={u.fraction} name={u.name} />}
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate text-sm font-bold" title={u.name}>
+                  {u.name}
                 </span>
                 {u.error ? (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="-mt-1 -mr-1.5 text-muted-foreground"
-                    aria-label={`Dismiss ${u.name}`}
-                    onClick={() => setUploads((all) => all.filter((x) => x.key !== u.key))}
-                  >
-                    <X />
-                  </Button>
+                  <span role="alert" className="text-xs text-destructive">
+                    {u.error}
+                  </span>
                 ) : (
-                  <span className="text-[12.5px] text-muted-foreground tabular-nums">
+                  <span className="text-xs text-muted-foreground tabular-nums">
                     {u.fraction === null
                       ? 'Queued'
                       : u.fraction < 1
-                        ? `${Math.round(u.fraction * 100)}%`
-                        : 'Processing…'}
+                        ? `Uploading · ${Math.round(u.fraction * 100)}%`
+                        : 'Reading pages…'}
                   </span>
                 )}
-              </div>
-              {!u.error && u.fraction !== null && u.fraction < 1 && (
-                <Progress value={u.fraction * 100} aria-label={`Uploading ${u.name}`} />
+              </span>
+              {u.error && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground hover:bg-background"
+                  aria-label={`Dismiss ${u.name}`}
+                  onClick={() => setUploads((all) => all.filter((x) => x.key !== u.key))}
+                >
+                  <X />
+                </Button>
               )}
             </li>
           ))}
         </ul>
       )}
       {documents.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="mt-5 text-sm text-muted-foreground">
           No documents yet. Add a PDF to start asking questions about it.
         </p>
       ) : (
         <>
-          <Table className="tabular-nums">
+          <Table className="mt-5 tabular-nums">
             <TableHeader>
-              <TableRow className="border-input hover:bg-transparent">
-                <TableHead className="text-xs font-semibold text-muted-foreground">File</TableHead>
-                <TableHead className="text-right text-xs font-semibold text-muted-foreground">Pages</TableHead>
-                <TableHead className="hidden text-xs font-semibold text-muted-foreground sm:table-cell">Added</TableHead>
-                <TableHead className="text-xs font-semibold text-muted-foreground">Status</TableHead>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className={HEAD}>Document</TableHead>
+                <TableHead className={cn(HEAD, 'text-right')}>Pages</TableHead>
+                <TableHead className={cn(HEAD, 'hidden sm:table-cell')}>Added</TableHead>
+                <TableHead className={HEAD}>Status</TableHead>
                 <TableHead className="w-10" />
               </TableRow>
             </TableHeader>
@@ -182,29 +185,31 @@ export function Library({ documents, onChanged }: Props) {
                 const s = STATUS[d.status]
                 return (
                   <TableRow key={d.id} className="hover:bg-transparent">
-                    <TableCell className="max-w-80 py-2.5 align-top whitespace-normal">
-                      <span className="block truncate font-medium" title={d.filename}>
-                        {d.filename}
+                    <TableCell className="max-w-80 py-3 align-top whitespace-normal">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <FileText className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <span className="truncate" title={d.filename}>
+                          {d.filename}
+                        </span>
                       </span>
                       {d.status === 'failed' && d.error && (
-                        <span className="mt-0.5 block text-[12.5px] text-destructive">{d.error}</span>
+                        <span className="mt-1 block pl-6 text-xs text-destructive">{d.error}</span>
                       )}
                     </TableCell>
-                    <TableCell className="py-2.5 text-right align-top">{d.page_count ?? '—'}</TableCell>
-                    <TableCell className="hidden py-2.5 align-top text-muted-foreground sm:table-cell">
+                    <TableCell className="py-3 text-right align-top">{d.page_count ?? '—'}</TableCell>
+                    <TableCell className="hidden py-3 align-top text-muted-foreground sm:table-cell">
                       {new Date(d.created_at).toLocaleString(undefined, ADDED_FORMAT)}
                     </TableCell>
-                    <TableCell className={cn('py-2.5 align-top', s.text)}>
-                      <span className={cn('mr-1.5 inline-block size-1.75 rounded-full align-[1px]', s.dot)} />
-                      {s.label}
+                    <TableCell className="py-3 align-top">
+                      <span className={cn('rounded-full px-2 py-0.5 text-[11px]', s.pill)}>{s.label}</span>
                     </TableCell>
-                    <TableCell className="py-1.5 text-right align-top">
+                    <TableCell className="py-2 text-right align-top">
                       <Button
                         variant="ghost"
                         size="icon-sm"
                         className="text-muted-foreground"
                         aria-label={`Delete ${d.filename}`}
-                        onClick={() => void remove(d)}
+                        onClick={() => setDeleting(d)}
                       >
                         <Trash2 />
                       </Button>
@@ -216,10 +221,49 @@ export function Library({ documents, onChanged }: Props) {
           </Table>
           <p className="text-[13px] text-muted-foreground tabular-nums">
             Questions search the {ready} ready {ready === 1 ? 'document' : 'documents'}.
-            {pending > 0 && ` ${pending} still processing.`}
+            {pending > 0 && ` ${pending} still reading.`}
           </p>
         </>
       )}
+      <ConfirmDelete
+        name={deleting?.filename ?? null}
+        description={DELETE_DESCRIPTION}
+        onConfirm={() => deleting && void remove(deleting)}
+        onClose={() => setDeleting(null)}
+      />
     </div>
+  )
+}
+
+const RING_RADIUS = 15
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS
+
+/** Upload progress as a ring; an empty ring while queued, a full one while the server reads the pages. */
+function Ring({ fraction, name }: { fraction: number | null; name: string }) {
+  const value = fraction ?? 0
+  return (
+    <svg
+      viewBox="0 0 36 36"
+      className="size-9 shrink-0 -rotate-90"
+      role="progressbar"
+      aria-label={`Uploading ${name}`}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(value * 100)}
+    >
+      <circle cx="18" cy="18" r={RING_RADIUS} fill="none" stroke="var(--border)" strokeWidth="3" />
+      <circle
+        cx="18"
+        cy="18"
+        r={RING_RADIUS}
+        fill="none"
+        stroke="var(--primary)"
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeDasharray={RING_LENGTH}
+        strokeDashoffset={RING_LENGTH * (1 - value)}
+        className="motion-safe:transition-[stroke-dashoffset] motion-safe:duration-300"
+      />
+    </svg>
   )
 }
